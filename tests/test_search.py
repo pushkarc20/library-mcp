@@ -28,10 +28,27 @@ ROWS = [
     row(4, "Healthcare AI pilots", "Healthcare", ["Scaling pilots", "Governance", "c"]),
 ]
 
+def test_multi_word_query_ranks_full_matches_first():
+    # Mirrors the eval fixtures: "game theory" fully matches one article, while the other
+    # article only says "game" and never "theory".
+    rows = [
+        row(40, "Game theory", bullets=["Strategic decisions", "b", "c"]),
+        row(41, "Nash equilibrium explained", bullets=["Every finite game has an equilibrium", "b", "c"]),
+    ]
+    assert ids(search_links(rows, "game theory")) == [40, 41]
 
-def test_every_term_must_match_and_better_matches_rank_first():
-    assert ids(search_links(ROWS, "healthcare ai")) == [4, 2]
-    assert ids(search_links(ROWS, "sourdough hospitals")) == []
+def test_missing_word_falls_back_to_partial_matches():
+    assert ids(search_links(ROWS, "sourdough hospitals")) == [2, 3]
+    assert ids(search_links(ROWS, "nash equilibrium prisoners")) == [1]
+
+
+def test_partial_fallback_needs_at_least_half_the_words():
+    assert ids(search_links(ROWS, "sourdough hospitals zzz")) == []
+    assert ids(search_links(ROWS, "zzz")) == []
+
+
+def test_partial_fallback_ranks_more_matched_words_first():
+    assert ids(search_links(ROWS, "healthcare ai sourdough")) == [4, 2]
 
 
 def test_matches_word_prefixes_but_not_mid_word():
@@ -93,3 +110,14 @@ def test_links_in_theme():
     assert ids(links_in_theme(ROWS, "healthcare")) == [2, 4]
     assert ids(links_in_theme(ROWS, "Healthcare", limit=1)) == [2]
     assert links_in_theme(ROWS, "nonexistent") == []
+
+
+
+def test_partial_match_is_returned_after_the_full_match():
+    # Mirrors the eval fixtures: "game theory" fully matches one article, while the other
+    # article only says "game" and never "theory".
+    rows = [
+        row(40, "Game theory", bullets=["Strategic decisions", "b", "c"]),
+        row(41, "Nash equilibrium explained", bullets=["Every finite game has an equilibrium", "b", "c"]),
+    ]
+    assert ids(search_links(rows, "game theory")) == [40, 41]

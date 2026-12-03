@@ -77,7 +77,7 @@ class ThemesResponse(BaseModel):
 def search_links(
     query: Annotated[str, Field(
         min_length=1, max_length=100,
-        description="Keywords to find in titles, summaries and URLs. Every word must match.",
+        description="Keywords to find in titles, summaries and URLs. Links matching more of the words rank first; links matching only some of them are included lower down.",
     )],
     theme: Annotated[str | None, Field(
         max_length=30,

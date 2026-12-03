@@ -1,6 +1,10 @@
 """Pure search and grouping over rows the store already fetched. No network, no MCP.
 
 Rows are expected newest-first, so ties in ranking keep recent links on top.
+
+Matching: a query word matches at the start of a word in a link's title, summary or URL.
+A link is returned if it matches at least half of the query words (rounded up, minimum
+one). Links matching more words rank first, so partial matches come after full ones.
 """
 import re
 
@@ -20,17 +24,19 @@ def _prefix_pattern(term):
     return re.compile(r"(?<!\w)" + re.escape(term))
 
 
-def _score(detail, patterns):
+def _match(detail, patterns):
+    """Return (how many terms matched, score). Title hits count most."""
     title = detail["title"].lower()
     body = " ".join([*detail["bullets"], detail["quote"], detail["theme"]]).lower()
     url = detail["url"].lower()
+    matched = 0
     score = 0
     for p in patterns:
         in_title, in_body, in_url = bool(p.search(title)), bool(p.search(body)), bool(p.search(url))
-        if not (in_title or in_body or in_url):
-            return 0  # every term must match somewhere
-        score += 3 * in_title + in_body + in_url
-    return score
+        if in_title or in_body or in_url:
+            matched += 1
+            score += 3 * in_title + in_body + in_url
+    return matched, score
 
 
 def _theme_key(theme):
@@ -43,21 +49,22 @@ def search_links(rows, query, theme=None, limit=10):
         return []
     patterns = [_prefix_pattern(t) for t in terms]
     theme_key = _theme_key(theme) if theme is not None else None
+    minimum = (len(terms) + 1) // 2  # at least half the words, rounded up (never below 1)
 
-    scored = []
+    candidates = []
     for row in rows:
         detail = link_detail(row)
         if detail is None:
             continue
         if theme_key is not None and detail["theme"].lower() != theme_key:
             continue
-        score = _score(detail, patterns)
-        if score:
-            scored.append((score, row))
+        matched, score = _match(detail, patterns)
+        if matched >= minimum:
+            candidates.append((matched, score, row))
 
-    scored.sort(key=lambda pair: pair[0], reverse=True)  # stable: ties stay newest-first
-    return [link_listing(row) for _, row in scored[:limit]]
-
+    # Most matched words first, then score. The sort is stable, so ties stay newest-first.
+    candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    return [link_listing(row) for _, _, row in candidates[:limit]]
 
 def theme_counts(rows):
     """Themes with counts, grouped case-insensitively, biggest first."""
