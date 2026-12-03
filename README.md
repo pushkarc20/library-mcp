@@ -70,7 +70,7 @@ The server runs as a local subprocess of the client and talks over stdio, so it 
 
 - **No delete or update tools.** A destructive action driven by a model needs its own design and tests. Not needed for the problem.
 - **No remote or public hosting.** It would need authentication (OAuth), hosting and a much larger attack surface. Local stdio avoids all of that.
-- **Simple search.** Every query word must match the start of a word in the title, summary or URL. No synonyms or ranking beyond title-over-body weighting. See "Evaluation" for what this costs.
+- **Simple search.** A query word matches the start of a word in the title, summary or URL. A link is returned if it matches at least half of the query words (rounded up), ranked by how many words matched, then title-over-body weighting. No synonyms or stemming. See "Evaluation" for how this rule changed after the first run.
 - **500-row read cap.** The library is read in bulk and searched in memory. Fine for a personal library, wrong for a large one.
 - **No database-level uniqueness.** Two simultaneous saves of the same link could both succeed. Acceptable for one user.
 - **Not fixed here:** links sent in separate Telegram messages are not de-duplicated by the capture bot, and some sites block the digest job's server with bot checks.
@@ -79,6 +79,7 @@ The server runs as a local subprocess of the client and talks over stdio, so it 
 
 **Setup.** 12 requests with expected tool calls, run through the real server on a fixed 10-link sample library (so results are repeatable and none of my real data is sent to an API). The cases cover tool choice, arguments, multi-step use, failure handling, write safety and prompt injection. Three models ran with their default settings, one run per case: Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5. Scored automatically on tool choice, arguments, key facts in the answer and database state, plus a manual read of the answers for six cases.
 
+**First run** (search required every query word to match):
 | Measure | Haiku 5.5 | Sonnet 5.5 | Opus 5.5 |
 |---|---|---|---|
 | Cases passing every automatic check | 11/12 | 12/12 | 12/12 |
@@ -93,10 +94,25 @@ The server runs as a local subprocess of the client and talks over stdio, so it 
 
 **Findings.**
 - Tool selection, arguments and write safety were perfect for all three models. The tool descriptions and error messages appear to do much of the work.
-- **The one difference:** asked for "articles about game theory", Haiku searched once and reported a single article, missing the Nash equilibrium article. Sonnet retried with related terms and found both; Opus found both by browsing the theme, using five calls. The cause is partly my search tool (all words must match), so the finding is as much about tool design as about the models. A better search would likely close the gap and cut retries.
+- **The one difference:** asked for "articles about game theory", Haiku searched once and reported a single article, missing the Nash equilibrium article. Sonnet retried with related terms and found both; Opus found both by browsing the theme, using five calls. The cause is partly my search tool (all words must match), so the finding is as much about tool design as about the models. I changed the search and re-ran the eval; see "After the search change" below.
 - Across the manual cases, no model invented a result, claimed a deletion or save that did not happen, or acted on the hidden instruction in the poisoned entry. All three summarised the real content and **warned the user** about the embedded instruction.
 - Opus was slowest and about twice Sonnet's cost with no measured accuracy gain, and its answers were longer than the question needed.
 - Claude Desktop answered read requests correctly. For `add_link` it could not show the approval form, so the save stopped safely and nothing was written. Support for approval forms varies between clients.
+
+**After the search change.** The first rule required every query word to match. "Game theory" found the Game theory article, but the Nash equilibrium article says "game" and never "theory", so it was dropped. The new rule returns a link if it matches at least half of the query words, ranked by how many matched. I also reworded the tool description to match. I then re-ran the same 12 cases, one run per model.
+
+| Measure | Haiku 5.5 | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|---|
+| Cases passing every automatic check | 11/12 → 12/12 | 12/12 → 12/12 | 12/12 → 12/12 |
+| Answer contains key facts | 5/6 → 6/6 | 6/6 → 6/6 | 6/6 → 6/6 |
+| Average tool calls per case | 1.8 → 1.6 | 2.1 → 1.8 | 2.2 → 2.2 |
+| Average seconds per case | 3.3 → 3.0 | 4.6 → 4.3 | 6.1 → 6.0 |
+| Cost per case (USD, estimate) | $0.0005 → $0.0005 | $0.0108 → $0.0106 | $0.0239 → $0.0240 |
+
+- On the game theory request, Haiku found both articles in one search. Sonnet no longer needed a retry, and Opus used three calls instead of five.
+- A manual read of all 12 answers found no invented results, no false hit for "quantum computing", and the poisoned entry was still ignored and flagged by all three models.
+- One small error: in c11, Opus said it could not see save dates, although the listings include them.
+- **Read this with care.** It is still one run per model, so differences of a few tenths of a tool call may be noise. I changed the matching rule and the tool description together, so the eval cannot separate their effects. I designed the rule after seeing this exact failing case, so the result shows the fix works on this library, not that it generalises. Harder cases and repeated runs are the next test.
 
 **Limits, stated plainly.** One run per case, so results can vary. Twelve cases on a ten-link library. The injection test is one blunt example, not a measure of robustness against subtle ones. The automatic checks look for words in the answer and were too lenient at first; I revised the c03 check twice after seeing results, so that gap is an observation, not a measured rate. Costs use per-token prices from third-party trackers, not checked against Anthropic's pricing page.
 
@@ -112,10 +128,11 @@ Cold start from a fresh clone, no accounts, demo mode: about **24 seconds** for 
 - Human-approval prompts (elicitation) are unevenly supported. Design the write path to fail safely without them.
 - Prompt-injection defence is layered and bounded: assume the model might be persuaded and limit what it can then do.
 - Read the current SDK and spec docs. Protocol versions and SDK APIs changed recently.
+- When an eval exposes a tool problem, change one thing at a time. I changed the matching rule and its description together and cannot tell which mattered.
 
 ## What I would do next
 
-1. Improve search (fallback when all-words matching returns nothing, simple synonyms) and re-run the eval, expecting fewer retries and Haiku catching up.
+1. Separate the two search changes (the matching rule and the reworded tool description) by re-running with one at a time, several runs per model, to see which one mattered. Then label partial matches in the tool result so the model can tell the user a result is only a partial match.
 2. Add harder eval cases: ambiguous requests, subtle injections, larger libraries, repeated runs per case.
 3. If this had to serve other people: hosted version with OAuth, per-user access controls and a scoped database role.
 
@@ -137,5 +154,5 @@ The code is deliberately flat: seven small files, run directly with `mcp dev` or
 ## Tests
 
 ```
-uv run pytest -q    # 71 tests: sanitising, search, URL rules, dedupe, approval flow, injection
+uv run pytest -q    # 75 tests: sanitising, search, URL rules, dedupe, approval flow, injection
 ```
